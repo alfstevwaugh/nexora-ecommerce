@@ -38,6 +38,9 @@ function App() {
   console.log('Supabase connection:', supabase);
   const [search, setSearch] = useState('');
   const [dbProducts, setDbProducts] = useState([]);
+  const [showProductForm, setShowProductForm] = useState(false);
+const [editingProduct, setEditingProduct] = useState(null);
+  const [selectedProduct, setSelectedProduct] = useState(null);
 
 const fetchProducts = async () => {
   const { data, error } = await supabase
@@ -51,17 +54,58 @@ const fetchProducts = async () => {
 
   setDbProducts(data);
 };
+const handleProductSubmit = async (e) => {
+  e.preventDefault();
+
+  const productData = {
+    name: e.target.name.value,
+    category: e.target.category.value,
+    price: Number(e.target.price.value),
+    image: e.target.image.value,
+    description: e.target.description.value
+  };
+
+  let result;
+
+  if (editingProduct) {
+    result = await supabase
+      .from('products')
+      .update(productData)
+      .eq('id', editingProduct.id);
+  } else {
+    result = await supabase
+      .from('products')
+      .insert([productData]);
+  }
+
+  if (result.error) {
+    alert(result.error.message);
+    return;
+  }
+
+  alert(editingProduct ? 'Product updated!' : 'Product added!');
+
+  setShowProductForm(false);
+  setEditingProduct(null);
+  fetchProducts();
+};
 useEffect(() => {
   fetchProducts();
 }, []);
 const [category, setCategory] = useState('All');
 const [cart, setCart] = useState([]);
+const [showCheckout, setShowCheckout] = useState(false);
+const [orders, setOrders] = useState([]);
+const [showOrders, setShowOrders] = useState(false);
+const [shippingAddress, setShippingAddress] = useState('');
 const [wishlist, setWishlist] = useState([]);
 const [showCart, setShowCart] = useState(false);
 const [showWishlist, setShowWishlist] = useState(false);
 const [email, setEmail] = useState('');
 const [password, setPassword] = useState('');
 const [user, setUser] = useState(null);
+const [isAdmin, setIsAdmin] = useState(false);
+const [showAdmin, setShowAdmin] = useState(false);
 const [showAuth, setShowAuth] = useState(false);
 const handleSignUp = async () => {
   const { data, error } = await supabase.auth.signUp({
@@ -103,8 +147,85 @@ const handleLogout = async () => {
   }
 
   setUser(null);
-  alert('Logged out successfully!');
-  useEffect(() => {
+alert('Logged out successfully!');
+};
+const handleCheckout = async () => {
+  if (!user) {
+    alert("Please login before placing an order.");
+    setShowAuth(true);
+    return;
+  }
+
+  if (!shippingAddress.trim()) {
+    alert("Please enter your shipping address.");
+    return;
+  }
+
+  if (cart.length === 0) {
+    alert("Your cart is empty.");
+    return;
+  }
+
+  const total = cart.reduce(
+    (sum, item) => sum + Number(item.price) * (item.quantity || 1),
+    0
+  );
+
+  const { error } = await supabase.from('orders').insert([
+    {
+      user_id: user.id,
+      shipping_address: shippingAddress,
+      items: cart,
+      total: total
+    }
+  ]);
+
+  if (error) {
+    alert(error.message);
+    return;
+  }
+
+  alert("Order placed successfully!");
+  setCart([]);
+  setShippingAddress('');
+  setShowCheckout(false);
+}; 
+const fetchOrders = async () => {
+  if (!user) return;
+
+  const { data, error } = await supabase
+    .from('orders')
+    .select('*')
+    .order('created_at', { ascending: false });
+
+  if (error) {
+    alert(error.message);
+    return;
+  }
+
+  setOrders(data);
+};
+const checkAdmin = async (currentUser) => {
+  if (!currentUser) {
+    setIsAdmin(false);
+    return;
+  }
+
+  const { data, error } = await supabase
+    .from('admins')
+    .select('*')
+    .eq('id', currentUser.id)
+    .maybeSingle();
+
+  if (error) {
+    console.error('Admin check failed:', error.message);
+    setIsAdmin(false);
+    return;
+  }
+
+  setIsAdmin(!!data);
+};
+useEffect(() => {
   const getSession = async () => {
     const { data: { session } } = await supabase.auth.getSession();
     setUser(session?.user ?? null);
@@ -114,13 +235,22 @@ const handleLogout = async () => {
 
   const { data: { subscription } } = supabase.auth.onAuthStateChange(
     (_event, session) => {
-      setUser(session?.user ?? null);
-    }
+  setUser(session?.user ?? null);
+  if (session?.user) {
+  checkAdmin(session.user);
+} else {
+  setIsAdmin(false);
+}
+
+  if (session?.user) {
+    fetchOrders();
+  }
+}
   );
 
   return () => subscription.unsubscribe();
 }, []); 
-};
+
 
 
 
@@ -194,10 +324,34 @@ const authModal = showAuth && (
     </div>
   </div>
 );
+const productDetailsModal = selectedProduct && (
+  <div className="auth-modal">
+    <div className="auth-box">
+      <h2>{selectedProduct.name}</h2>
+
+      <img
+        src={selectedProduct.image || "https://placehold.co/400x300?text=Product"}
+        alt={selectedProduct.name}
+        style={{ width: "100%", borderRadius: "10px" }}
+      />
+
+      <p>Category: {selectedProduct.category}</p>
+
+      <h3>₹{Number(selectedProduct.price).toLocaleString('en-IN')}</h3>
+
+      <p>{selectedProduct.description || "No description available."}</p>
+
+      <button onClick={() => setSelectedProduct(null)}>
+        Close
+      </button>
+    </div>
+  </div>
+);
 
   return (
     <div className="app">
       {authModal}
+      {productDetailsModal}
 
       <nav className="navbar">
         <h2 className="logo">NEXORA<span>.</span></h2>
@@ -209,8 +363,11 @@ const authModal = showAuth && (
         </div>
         <div className="auth-buttons">
   {user ? (
+  <>
+    <span className="user-email">{user.email}</span>
     <button onClick={handleLogout}>Logout</button>
-  ) : (
+  </>
+) : (
     <button onClick={() => setShowAuth(true)}>Login / Sign Up</button>
   )}
 </div>
@@ -231,8 +388,275 @@ const authModal = showAuth && (
   </button>
 
   <button className="login-btn">Login</button>
+
+<button onClick={() => {
+  if (!user) {
+    alert("Please login first.");
+    setShowAuth(true);
+    return;
+  }
+
+  fetchOrders();
+  setShowOrders(true);
+}}>
+  My Orders
+</button>
+{isAdmin && (
+  <button onClick={() => setShowAdmin(!showAdmin)}>
+    Admin Dashboard
+  </button>
+)}
+
 </div>
-      </nav>
+<button
+  className="wishlist-nav"
+  onClick={() => setShowWishlist(!showWishlist)}
+>
+  Wishlist ({wishlist.length})
+</button>
+       </nav>
+    {showAdmin && isAdmin && (
+  <div className="shopping-panel">
+    <h2>NEXORA Admin Dashboard</h2>
+
+    <h3>Total Orders: {orders.length}</h3>
+
+    <h3>
+      Total Sales: ₹
+      {orders.reduce(
+        (sum, order) => sum + Number(order.total), 0
+      ).toLocaleString('en-IN')}
+    </h3>
+    <button onClick={() => {
+  setEditingProduct(null);
+  setShowProductForm(true);
+}}>
+  + Add New Product
+</button>
+
+    <h3>Customer Orders</h3>
+
+    {orders.map((order) => (
+      <div className="cart-item" key={order.id}>
+        <p>Order ID: #{order.id}</p>
+        <p>Customer ID: {order.user_id}</p>
+        <p>
+          Total: ₹{Number(order.total).toLocaleString('en-IN')}
+        </p>
+
+        <p>Status: {order.status}</p>
+
+        <select
+          value={order.status}
+          onChange={async (e) => {
+            const newStatus = e.target.value;
+
+            const { error } = await supabase
+              .from('orders')
+              .update({ status: newStatus })
+              .eq('id', order.id);
+
+            if (error) {
+              alert(error.message);
+              return;
+            }
+
+            setOrders((prev) =>
+              prev.map((item) =>
+                item.id === order.id
+                  ? { ...item, status: newStatus }
+                  : item
+              )
+            );
+
+            alert('Order status updated!');
+          }}
+        >
+          <option value="Pending">Pending</option>
+          <option value="Processing">Processing</option>
+          <option value="Shipped">Shipped</option>
+          <option value="Delivered">Delivered</option>
+        </select>
+      </div>
+    ))}
+    <h3>Manage Products</h3>
+
+{dbProducts.map((product) => (
+  <div className="cart-item" key={product.id}>
+    <img src={product.image} alt={product.name} />
+
+    <div>
+      <h4>{product.name}</h4>
+      <p>Category: {product.category}</p>
+      <p>Price: ₹{product.price}</p>
+
+      <button onClick={() => {
+        setEditingProduct(product);
+        setShowProductForm(true);
+      }}>
+        Edit
+      </button>
+
+      <button onClick={async () => {
+        const confirmed = window.confirm(
+          `Delete ${product.name}?`
+        );
+
+        if (!confirmed) return;
+
+        const { error } = await supabase
+          .from('products')
+          .delete()
+          .eq('id', product.id);
+
+        if (error) {
+          alert(error.message);
+          return;
+        }
+
+        setDbProducts((prev) =>
+          prev.filter((item) => item.id !== product.id)
+        );
+
+        alert('Product deleted!');
+      }}>
+        Delete
+      </button>
+    </div>
+  </div>
+))}
+
+    <button onClick={() => setShowAdmin(false)}>
+      Close Dashboard
+    </button>
+  </div>
+)}
+{showProductForm && (
+  <div className="auth-modal">
+    <div className="auth-box">
+      <h2>{editingProduct ? "Edit Product" : "Add New Product"}</h2>
+
+      <form onSubmit={handleProductSubmit}>
+        <input
+          name="name"
+          placeholder="Product Name"
+          defaultValue={editingProduct?.name || ""}
+          required
+        />
+
+        <input
+          name="category"
+          placeholder="Category"
+          defaultValue={editingProduct?.category || ""}
+          required
+        />
+
+        <input
+          name="price"
+          type="number"
+          placeholder="Price"
+          defaultValue={editingProduct?.price || ""}
+          required
+        />
+
+        <input
+          name="image"
+          placeholder="Image URL"
+          defaultValue={editingProduct?.image || ""}
+          required
+        />
+
+        <textarea
+          name="description"
+          placeholder="Product Description"
+          defaultValue={editingProduct?.description || ""}
+          required
+        />
+
+        <button type="submit">
+          {editingProduct ? "Update Product" : "Add Product"}
+        </button>
+      </form>
+
+      <button onClick={() => {
+        setShowProductForm(false);
+        setEditingProduct(null);
+      }}>
+        Cancel
+      </button>
+    </div>
+  </div>
+)}
+     {showOrders && (
+  <div className="shopping-panel">
+    <h2>My Orders</h2>
+
+    {orders.length === 0 ? (
+      <p>No orders found.</p>
+    ) : (
+      orders.map((order) => (
+        <div className="cart-item" key={order.id}>
+          <h3>Order #{order.id}</h3>
+          <p>Total: ₹{Number(order.total).toLocaleString('en-IN')}</p>
+          <p>Status: {order.status}</p>
+          <p>Address: {order.shipping_address}</p>
+        </div>
+      ))
+    )}
+
+    <button onClick={() => setShowOrders(false)}>
+      Close Orders
+    </button>
+  </div>
+)}
+      {showWishlist && (
+  <div className="shopping-panel">
+    <h2>Your Wishlist</h2>
+
+    {wishlist.length === 0 ? (
+      <p>Your wishlist is empty.</p>
+    ) : (
+      wishlist.map((item) => (
+        <div className="cart-item" key={item.id}>
+          <img src={item.image || "https://placehold.co/100x100"} alt={item.name} />
+          <div>
+            <h3>{item.name}</h3>
+            <p>₹{Number(item.price).toLocaleString('en-IN')}</p>
+            <button onClick={() => setWishlist((prev) => prev.filter((product) => product.id !== item.id))}>
+              Remove
+            </button>
+          </div>
+        </div>
+      ))
+    )}
+
+    <button onClick={() => setShowWishlist(false)}>Close Wishlist</button>
+  </div>
+)}
+{showCheckout && (
+  <div className="auth-modal">
+    <div className="auth-box">
+      <h2>Checkout</h2>
+
+      <p>Enter your shipping address</p>
+
+      <textarea
+        placeholder="Enter your full delivery address"
+        value={shippingAddress}
+        onChange={(e) => setShippingAddress(e.target.value)}
+        rows="4"
+      />
+
+      <button onClick={handleCheckout}>
+        Place Order
+      </button>
+
+      <button onClick={() => setShowCheckout(false)}>
+        Cancel
+      </button>
+    </div>
+  </div>
+)}
       {showCart && (
   <div className="shopping-panel">
     <h2>Your Shopping Cart</h2>
@@ -266,6 +690,9 @@ const authModal = showAuth && (
             (total, item) => total + item.price * item.quantity, 0
           ).toLocaleString('en-IN')}
         </h3>
+        <button onClick={() => setShowCheckout(true)}>
+  Proceed to Checkout
+</button>
       </>
     )}
   </div>
@@ -375,8 +802,22 @@ const authModal = showAuth && (
                   <span>{product.category}</span>
                   <h3>{product.name}</h3>
                   <h4>₹{product.price.toLocaleString('en-IN')}</h4>
+                  <button onClick={() => setSelectedProduct(product)}>
+  View Details
+</button>
                   <button onClick={() => addToCart(product)}>
   Add to Cart
+</button>
+<button onClick={() => {
+  setWishlist((prev) =>
+    prev.some((item) => item.id === product.id)
+      ? prev.filter((item) => item.id !== product.id)
+      : [...prev, product]
+  );
+}}>
+  {wishlist.some((item) => item.id === product.id)
+    ? "Remove from Wishlist"
+    : "Add to Wishlist"}
 </button>
 
 <button
